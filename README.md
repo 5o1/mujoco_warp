@@ -152,3 +152,17 @@ See the [announcement PR](https://github.com/google-deepmind/mujoco_warp/pull/11
 # License
 
 MJWarp is released under the Apache 2.0 license. See [LICENSE](LICENSE) for details.
+
+## Predictive joint limits
+
+With a compatible MuJoCo Core build, set `predictivelimit="true"` on a
+limited slide or hinge joint in MJCF. Use `mjsJoint.predictive_limits` from
+C or `MjSpec.joint(name).predictive_limits` from Python. The setting is
+false by default. `put_model` copies the compiled
+`mjModel.jnt_predictivelimit` array to the Warp model.
+
+The solver adds both limit rows for enabled joints. Separated rows use the
+joint's configured impedance. Joint-limit sensors read the closer side,
+with ties resolved toward the lower limit. Explicit `njmax` sizing should
+allow up to two rows per enabled joint. The default sizing includes that
+allowance.
