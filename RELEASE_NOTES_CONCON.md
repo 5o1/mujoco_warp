@@ -25,8 +25,14 @@ Around a coordinate of 1 m, spacing is about 60–120 nm on the two sides.
 
 ## Validation
 
-The W10 source prototype matched unpatched Warp bit for bit with the
-attribute off on the ten W7 closed-loop cases. The variant (a) A-key
-prototype completed all 288 lanes and matched the CPU digital and
-protocol marks. Final wheel identity, suite results, and matrix replay
-are recorded in the maintained-build verification report.
+The preceding wheel matched unpatched Warp bit for bit on the ten
+attribute-off W7 closed-loop cases. All 288 variant (a) A-key summary
+rows matched the recorded Warp results. The current wheel corrects the
+position of the added field in the model schema.
+
+The full suite on a driver without conditional CUDA graph support
+recorded 5,179 passes, 396 failures, and 53 skips. The unpatched control
+recorded 5,247 passes, 325 failures, and 53 skips. There were 73 fork-only
+CUDA allocation, module-load, or launch failures. Verification stopped
+at that gate before repeating the identity and enabled replays on the
+field-order-corrected wheel.
