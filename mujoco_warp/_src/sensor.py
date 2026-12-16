@@ -642,6 +642,35 @@ def _ball_quat(jnt_qposadr: wp.array[int], qpos_in: wp.array2d[float], worldid: 
   return wp.normalize(quat)
 
 
+@wp.func
+def _predictive_limits_sensor_skip(
+  jnt_predictivelimit: wp.array[int],
+  nefc_in: wp.array[int],
+  efc_type_in: wp.array2d[int],
+  efc_id_in: wp.array2d[int],
+  efc_pos_in: wp.array2d[float],
+  worldid: int,
+  efcid: int,
+  limit_type: int,
+  joint: int,
+) -> bool:
+  repeated = is_repeated_fixed_support_efc(efc_type_in, efc_id_in, worldid, efcid)
+  if limit_type != ConstraintType.LIMIT_JOINT or jnt_predictivelimit[joint] == 0:
+    return repeated
+  # Both sides are allocated in the same block, lower side first.
+  pos = efc_pos_in[worldid, efcid]
+  if repeated:
+    return efc_pos_in[worldid, efcid - 1] <= pos
+  next_row = efcid + 1
+  if (
+    next_row < wp.min(nefc_in[worldid], efc_pos_in.shape[1])
+    and efc_type_in[worldid, next_row] == limit_type
+    and efc_id_in[worldid, next_row] == joint
+  ):
+    return efc_pos_in[worldid, next_row] < pos
+  return False
+
+
 @wp.kernel
 def _limit_pos(
   # Model:
@@ -650,6 +679,7 @@ def _limit_pos(
   sensor_objid: wp.array[int],
   sensor_cutoff: wp.array2d[float],
   sensor_limitpos_adr: wp.array[int],
+  jnt_predictivelimit: wp.array[int],
   # Data in:
   nefc_in: wp.array[int],
   efc_type_in: wp.array2d[int],
@@ -677,8 +707,9 @@ def _limit_pos(
       ConstraintType.LIMIT_JOINT if sensor_type[sensorid] == SensorType.JOINTLIMITPOS else ConstraintType.LIMIT_TENDON
     )
     if efc_type_in[worldid, efcid] == limit_type:
-      # report the first row, the lower limit when both sides are active
-      if is_repeated_fixed_support_efc(efc_type_in, efc_id_in, worldid, efcid):
+      if _predictive_limits_sensor_skip(
+        jnt_predictivelimit, nefc_in, efc_type_in, efc_id_in, efc_pos_in, worldid, efcid, limit_type, sensor_objid[sensorid]
+      ):
         return
       val = efc_pos_in[worldid, efcid] - efc_margin_in[worldid, efcid]
       _write_scalar(sensor_type, sensor_datatype, sensor_adr, sensor_cutoff, worldid, sensorid, val, sensordata_out[worldid])
@@ -1379,6 +1410,7 @@ def _compute_sensor_pos(
       m.sensor_objid,
       m.sensor_cutoff,
       m.sensor_limitpos_adr,
+      m.jnt_predictivelimit,
       d.nefc,
       d.efc.type,
       d.efc.id,
@@ -1502,10 +1534,12 @@ def _limit_vel(
   sensor_objid: wp.array[int],
   sensor_cutoff: wp.array2d[float],
   sensor_limitvel_adr: wp.array[int],
+  jnt_predictivelimit: wp.array[int],
   # Data in:
   nefc_in: wp.array[int],
   efc_type_in: wp.array2d[int],
   efc_id_in: wp.array2d[int],
+  efc_pos_in: wp.array2d[float],
   efc_vel_in: wp.array2d[float],
   # In:
   sensor_compute: wp.array2d[bool],
@@ -1528,8 +1562,9 @@ def _limit_vel(
       ConstraintType.LIMIT_JOINT if sensor_type[sensorid] == SensorType.JOINTLIMITVEL else ConstraintType.LIMIT_TENDON
     )
     if efc_type_in[worldid, efcid] == limit_type:
-      # report the first row, the lower limit when both sides are active
-      if is_repeated_fixed_support_efc(efc_type_in, efc_id_in, worldid, efcid):
+      if _predictive_limits_sensor_skip(
+        jnt_predictivelimit, nefc_in, efc_type_in, efc_id_in, efc_pos_in, worldid, efcid, limit_type, sensor_objid[sensorid]
+      ):
         return
       _write_scalar(
         sensor_type,
@@ -2000,9 +2035,11 @@ def _compute_sensor_vel(
       m.sensor_objid,
       m.sensor_cutoff,
       m.sensor_limitvel_adr,
+      m.jnt_predictivelimit,
       d.nefc,
       d.efc.type,
       d.efc.id,
+      d.efc.pos,
       d.efc.vel,
       sensor_compute,
       out_adr,
@@ -2267,10 +2304,12 @@ def _limit_frc(
   sensor_objid: wp.array[int],
   sensor_cutoff: wp.array2d[float],
   sensor_limitfrc_adr: wp.array[int],
+  jnt_predictivelimit: wp.array[int],
   # Data in:
   nefc_in: wp.array[int],
   efc_type_in: wp.array2d[int],
   efc_id_in: wp.array2d[int],
+  efc_pos_in: wp.array2d[float],
   efc_force_in: wp.array2d[float],
   # In:
   sensor_compute: wp.array2d[bool],
@@ -2293,8 +2332,9 @@ def _limit_frc(
       ConstraintType.LIMIT_JOINT if sensor_type[sensorid] == SensorType.JOINTLIMITFRC else ConstraintType.LIMIT_TENDON
     )
     if efc_type_in[worldid, efcid] == limit_type:
-      # report the first row, the lower limit when both sides are active
-      if is_repeated_fixed_support_efc(efc_type_in, efc_id_in, worldid, efcid):
+      if _predictive_limits_sensor_skip(
+        jnt_predictivelimit, nefc_in, efc_type_in, efc_id_in, efc_pos_in, worldid, efcid, limit_type, sensor_objid[sensorid]
+      ):
         return
       _write_scalar(
         sensor_type,
@@ -3588,9 +3628,11 @@ def _compute_sensor_acc(
       m.sensor_objid,
       m.sensor_cutoff,
       m.sensor_limitfrc_adr,
+      m.jnt_predictivelimit,
       d.nefc,
       d.efc.type,
       d.efc.id,
+      d.efc.pos,
       d.efc.force,
       sensor_compute,
       out_adr,

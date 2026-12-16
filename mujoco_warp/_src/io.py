@@ -1107,6 +1107,7 @@ def put_model(mjm: mujoco.MjModel, batch_sizes: dict[str, int] | None = None) ->
 
   # create model
   m = types.Model(**{f.name: getattr(mjm, f.name, None) for f in dataclasses.fields(types.Model)})
+  m.jnt_predictivelimit = _predictive_limits(mjm)
   # TODO(team): remove once mujoco >= 4.1.1 is required.
   if m.mesh_hullvertadr is None:
     m.mesh_hullvertadr, m.mesh_hullblk, m.mesh_hulledge_vert, m.mesh_hulledge_id = _mesh_hull_blocks(mjm)
@@ -3081,6 +3082,10 @@ def _default_nconmax(mjm: mujoco.MjModel, mjd: Optional[mujoco.MjData] = None) -
   return int(valid_sizes[np.searchsorted(valid_sizes, nconmax)])
 
 
+def _predictive_limits(mjm: mujoco.MjModel) -> np.ndarray:
+  return np.asarray(getattr(mjm, "jnt_predictivelimit", np.zeros(mjm.njnt, dtype=bool)))
+
+
 def _default_njmax(mjm: mujoco.MjModel, mjd: Optional[mujoco.MjData] = None) -> int:
   """Returns a default guess for an ideal njmax given a Model and optional Data.
 
@@ -3099,6 +3104,8 @@ def _default_njmax(mjm: mujoco.MjModel, mjd: Optional[mujoco.MjData] = None) -> 
   # headroom for capstan rows of bends that are inactive in mjd
   ncap = _capstan_sizes(mjm)["ncap"]
   njmax = max(mjm.nv * 2.26 * (mjm.nhfield > 0) * 18 + 53, flex_nj, 256 * has_sdf, mjd.nefc if mjd else 0) + ncap
+  # Budget both sides per opted-in joint even when neither side touches at allocation.
+  njmax += 2 * np.count_nonzero(_predictive_limits(mjm))
   if njmax > valid_sizes[-1]:
     return int(njmax)
   return int(valid_sizes[np.searchsorted(valid_sizes, njmax)])
@@ -3453,14 +3460,15 @@ def _efc_rownnz(mjm: mujoco.MjModel) -> list[tuple[int, int]]:
         rows.append((int(mjm.tendon_capnum[i]), int(mjm.ten_J_rownnz[i])))
 
   # limit constraints (assume all active)
+  predictive_limits = _predictive_limits(mjm)
   for i in range(mjm.njnt):
     if mjm.jnt_limited[i]:
       jnt_type = int(mjm.jnt_type[i])
       if jnt_type == mujoco.mjtJoint.mjJNT_BALL:
         rows.append((1, 3))
       elif jnt_type in (mujoco.mjtJoint.mjJNT_SLIDE, mujoco.mjtJoint.mjJNT_HINGE):
-        # both sides are active when the range is narrower than twice the margin
-        rows.append((1 + int(mjm.jnt_range[i, 1] - mjm.jnt_range[i, 0] < 2 * mjm.jnt_margin[i]), 1))
+        both = predictive_limits[i] or mjm.jnt_range[i, 1] - mjm.jnt_range[i, 0] < 2 * mjm.jnt_margin[i]
+        rows.append((1 + int(both), 1))
   for i in range(mjm.ntendon):
     if mjm.tendon_limited[i]:
       bilateral = mjm.tendon_range[i, 1] - mjm.tendon_range[i, 0] < 2 * mjm.tendon_margin[i]

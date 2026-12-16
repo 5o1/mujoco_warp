@@ -58,7 +58,6 @@ from mujoco_warp._src.warp_util import tile_sync
 
 wp.set_module_options({"enable_backward": False, "default_grid_stride": False})
 
-
 @wp.func
 def _tendon_awake(
   # Model:
@@ -2966,6 +2965,7 @@ def _limit_slide_hinge(is_sparse: bool, newton: bool, is_discrete: bool = False,
     dof_treeid: wp.array[int],
     dof_invweight0: wp.array2d[float],
     jnt_limited_slide_hinge_adr: wp.array[int],
+    jnt_predictivelimit: wp.array[int],
     # Data in:
     qpos_in: wp.array2d[float],
     qvel_in: wp.array2d[float],
@@ -3010,10 +3010,11 @@ def _limit_slide_hinge(is_sparse: bool, newton: bool, is_discrete: bool = False,
     jntmargin = jnt_margin[jnt_margin_id, jntid]
     dist_min, dist_max = qpos - jntrange[0], jntrange[1] - qpos
 
-    # one row per side within the margin, lower side first: both sides when the range is narrower
-    # than twice the margin
-    lower = dist_min < jntmargin
-    nrow = _limit_rows(dist_min, dist_max, jntmargin)
+    # Predictive joint limits reserve both rows in lower-to-upper order.
+    # Ordinary joints keep one row per side within the margin.
+    predictive_limits = jnt_predictivelimit[jntid] != 0
+    lower = predictive_limits or dist_min < jntmargin
+    nrow = 2 if predictive_limits else _limit_rows(dist_min, dist_max, jntmargin)
     if nrow == 0:
       return
 
@@ -3117,6 +3118,8 @@ def _limit_slide_hinge(is_sparse: bool, newton: bool, is_discrete: bool = False,
         efc_aref_out,
         efc_frictionloss_out,
       )
+      if predictive_limits and pos > 0.0:
+        efc_aref_out[worldid, efcid] = -(pos + timestep * Jqvel) / (timestep * timestep)
 
   return kernel
 
@@ -7096,6 +7099,7 @@ def _make_rows(
           m.dof_treeid,
           m.dof_invweight0,
           m.jnt_limited_slide_hinge_adr,
+          m.jnt_predictivelimit,
           d.qpos,
           d.qvel,
           d.body_awake,
@@ -7768,6 +7772,7 @@ def _island_discover_sources(ntree: int, chunk: int, enable_sleep: bool):
     tendon_margin: wp.array2d[float],
     tendon_frictionloss: wp.array2d[float],
     jnt_limited_slide_hinge_adr: wp.array[int],
+    jnt_predictivelimit: wp.array[int],
     jnt_limited_ball_adr: wp.array[int],
     eq_connect_adr: wp.array[int],
     eq_wld_adr: wp.array[int],
@@ -7912,6 +7917,8 @@ def _island_discover_sources(ntree: int, chunk: int, enable_sleep: bool):
         qpos = qpos_in[worldid, jnt_qposadr[jntid]]
         jntrange = jnt_range[worldid % jnt_range.shape[0], jntid]
         nrow = _limit_rows(qpos - jntrange[0], jntrange[1] - qpos, jnt_margin[worldid % jnt_margin.shape[0], jntid])
+        if jnt_predictivelimit[jntid] != 0:
+          nrow = 2
         active = active and nrow > 0
         tree0 = dof_treeid[jnt_dofadr[jntid]]
         rowclass = ROW_OTHER
@@ -8055,6 +8062,7 @@ def _launch_island_discover(m: types.Model, d: types.Data, island_parent: wp.arr
         m.tendon_margin,
         m.tendon_frictionloss,
         m.jnt_limited_slide_hinge_adr,
+        m.jnt_predictivelimit,
         m.jnt_limited_ball_adr,
         m.eq_connect_adr,
         m.eq_wld_adr,
