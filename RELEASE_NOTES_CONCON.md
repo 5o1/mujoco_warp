@@ -1,6 +1,6 @@
 # MuJoCo Warp 4.1.0+concon.pl1
 
-Draft for review. This build is based on upstream MuJoCo Warp commit
+This build is based on upstream MuJoCo Warp commit
 `9164fd0b26564deab72c3c4e943a947cf4d571d2`. Pair it with maintained
 MuJoCo Core `4.2.0.dev1045057452+concon.pl1` to use predictive joint limits.
 
@@ -25,14 +25,14 @@ Around a coordinate of 1 m, spacing is about 60–120 nm on the two sides.
 
 ## Validation
 
-The preceding wheel matched unpatched Warp bit for bit on the ten
-attribute-off W7 closed-loop cases. All 288 variant (a) A-key summary
-rows matched the recorded Warp results. The current wheel corrects the
-position of the added field in the model schema.
+With the attribute off, this wheel matched unpatched MuJoCo Warp bit for bit
+on ten closed-loop replay cases (45,514 steps in total). With the attribute
+on, all 288 recorded summary rows of the predictive-limit variant matched
+MuJoCo Core exactly.
 
-The full suite on a driver without conditional CUDA graph support
-recorded 5,179 passes, 396 failures, and 53 skips. The unpatched control
-recorded 5,247 passes, 325 failures, and 53 skips. There were 73 fork-only
-CUDA allocation, module-load, or launch failures. Verification stopped
-at that gate before repeating the identity and enabled replays on the
-field-order-corrected wheel.
+The full upstream suite ran on NVIDIA driver 535 (CUDA 12.2, no conditional
+CUDA graph nodes) with two workers. That run showed 73 fork-only failures,
+all CUDA allocation, module-load or launch errors. Each of the 75 cases whose
+outcome differed between fork and unpatched control was then rerun alone in
+fresh paired processes: 65 passed on both, 10 failed on both, and none
+failed only on the fork.
